@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"]
+    },
+    "serena": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/oraios/serena",
+        "serena-mcp-server"
+      ]
+    },
+    "qf-mcp": {
+      "command": "qf-mcp",
+      "env": {
+        "NVIM_LISTEN_ADDRESS": "/tmp/nvim.sock",
+        "LOG_LEVEL": "info"
+      }
+    }
+  }
+}

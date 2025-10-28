@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/kis9a/qf-mcp/internal/logz"
+	"github.com/kis9a/qf-mcp/internal/mcp"
+)
+
+func main() {
+	nvimAddress := flag.String("nvim-address", "", "Neovim RPC address (Unix socket path or TCP address like localhost:6666). If not specified, uses NVIM_LISTEN_ADDRESS environment variable.")
+	flag.Parse()
+
+	logz.Init()
+
+	fmt.Fprintln(os.Stderr, "=== vim-qfhooks MCP Server ===")
+	fmt.Fprintln(os.Stderr, "Starting MCP server on stdio transport...")
+	fmt.Fprintln(os.Stderr, "Logs will appear below (JSON format)")
+	fmt.Fprintln(os.Stderr, "")
+
+	addr := *nvimAddress
+	if addr == "" {
+		addr = os.Getenv("NVIM_LISTEN_ADDRESS")
+		if addr != "" {
+			logz.Logger.Info().
+				Str("address", addr).
+				Msg("Using NVIM_LISTEN_ADDRESS from environment")
+		}
+	} else {
+		logz.Logger.Info().
+			Str("address", addr).
+			Msg("Using --nvim-address from command line")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		sig := <-sigChan
+		logz.Logger.Info().
+			Str("signal", sig.String()).
+			Msg("Received shutdown signal")
+		cancel()
+	}()
+
+	server, err := mcp.NewServer(addr)
+	if err != nil {
+		logz.Logger.Fatal().Err(err).Msg("Failed to create MCP server")
+	}
+
+	logz.Logger.Info().Msg("MCP server initialized successfully")
+
+	if err := server.Run(ctx); err != nil && err != context.Canceled {
+		logz.Logger.Error().Err(err).Msg("MCP server error")
+		os.Exit(1)
+	}
+
+	logz.Logger.Info().Msg("MCP server stopped gracefully")
+}
