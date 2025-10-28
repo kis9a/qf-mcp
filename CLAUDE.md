@@ -1,111 +1,111 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+このファイルは、Claude Code (claude.ai/code) がこのリポジトリのコードを扱う際のガイダンスを提供します。
 
-## Project Overview
+## プロジェクト概要
 
-This is a Model Context Protocol (MCP) server that enables AI assistants to interact with Vim's quickfix and location lists through Neovim's RPC interface. The server exposes 7 MCP tools that allow programmatic control of quickfix navigation, hook management, and Vim command execution.
+これは、AIアシスタントがNeovimのRPCインターフェースを通じてVimのquickfixおよびlocation listと対話できるようにするModel Context Protocol (MCP)サーバーです。このサーバーは、quickfixナビゲーション、フック管理、Vimコマンド実行をプログラムで制御できる7つのMCPツールを公開しています。
 
-## Development Commands
+## 開発コマンド
 
-### Build
+### ビルド
 ```bash
 go build -o qf-mcp ./cmd/qf-mcp
 ```
 
-### Run Tests
+### テスト実行
 ```bash
-# Unit tests
+# ユニットテスト
 go test ./internal/... -v
 
-# Integration tests (requires running Neovim instance)
-# Terminal 1: Start Neovim
+# 統合テスト(実行中のNeovimインスタンスが必要)
+# ターミナル1: Neovimを起動
 nvim --listen /tmp/nvim-test.sock --headless
 
-# Terminal 2: Run integration tests
+# ターミナル2: 統合テストを実行
 NVIM_TEST_ADDRESS=/tmp/nvim-test.sock go test ./test/... -v
 
-# Or use the helper script (starts Neovim automatically)
+# または、ヘルパースクリプトを使用(Neovimを自動起動)
 ./test/setup_test.sh go test ./test/... -v
 ```
 
-### Run the Server
+### サーバーの実行
 ```bash
-# With Unix socket
+# Unixソケットを使用
 qf-mcp --nvim-address /tmp/nvim.sock
 
-# Using environment variable
+# 環境変数を使用
 NVIM_LISTEN_ADDRESS=/tmp/nvim.sock qf-mcp
 
-# With TCP socket
+# TCPソケットを使用
 qf-mcp --nvim-address localhost:6666
 ```
 
-## Architecture
+## アーキテクチャ
 
-The codebase follows a layered architecture:
+コードベースは階層化されたアーキテクチャに従っています:
 
 ```
 cmd/qf-mcp/main.go
-    ↓ creates
-internal/mcp/server.go (MCP Server)
-    ↓ registers
-internal/tools/*.go (Tool implementations)
-    ↓ uses
-internal/nvim/client.go (Neovim RPC wrapper)
-    ↓ communicates via msgpack-rpc
-Neovim instance (--listen)
+    ↓ 作成
+internal/mcp/server.go (MCPサーバー)
+    ↓ 登録
+internal/tools/*.go (ツール実装)
+    ↓ 使用
+internal/nvim/client.go (Neovim RPCラッパー)
+    ↓ msgpack-rpc経由で通信
+Neovimインスタンス (--listen)
 ```
 
-### Key Components
+### 主要コンポーネント
 
-1. **MCP Layer** (`internal/mcp/server.go`)
-   - Wraps the MCP SDK server
-   - Manages stdio transport for MCP protocol
-   - Handles server lifecycle and graceful shutdown
-   - Connects to Neovim on startup
+1. **MCPレイヤー** (`internal/mcp/server.go`)
+   - MCP SDKサーバーをラップ
+   - MCPプロトコル用のstdioトランスポートを管理
+   - サーバーのライフサイクルとグレースフルシャットダウンを処理
+   - 起動時にNeovimに接続
 
-2. **Tools Layer** (`internal/tools/`)
-   - Each tool has its own file: `qf_set_list.go`, `qf_get_item.go`, `qf_jump.go`, `qf_hooks.go`, `vim_cmd.go`, `health.go`, `qf_get_list.go`
-   - `register.go` registers all tools with the MCP server
-   - `types.go` defines shared data structures
-   - Tools communicate with Neovim via the client wrapper
+2. **ツールレイヤー** (`internal/tools/`)
+   - 各ツールには独自のファイルがあります: `qf_set_list.go`, `qf_get_item.go`, `qf_jump.go`, `qf_hooks.go`, `vim_cmd.go`, `health.go`, `qf_get_list.go`
+   - `register.go`はすべてのツールをMCPサーバーに登録
+   - `types.go`は共有データ構造を定義
+   - ツールはクライアントラッパー経由でNeovimと通信
 
-3. **Neovim Client** (`internal/nvim/`)
-   - `client.go`: Wraps neovim/go-client with timeout handling (30s default)
-   - `connection.go`: Handles address parsing and discovery
-   - All RPC calls use goroutines + channels for timeout protection
-   - Critical: `Serve()` must run in a goroutine for the RPC client to work
+3. **Neovimクライアント** (`internal/nvim/`)
+   - `client.go`: タイムアウト処理(デフォルト30秒)を備えたneovim/go-clientのラッパー
+   - `connection.go`: アドレスの解析と検出を処理
+   - すべてのRPC呼び出しはタイムアウト保護のためにgoroutine + channelを使用
+   - 重要: RPCクライアントが動作するには、`Serve()`をgoroutineで実行する必要があります
 
-4. **Error Handling** (`internal/errors/errors.go`)
-   - Structured error codes (1xxx for connection, 2xxx for validation, 4xxx for security, 5xxx for timeouts)
-   - `QFMCPError` wraps errors with codes and context
-   - All tool errors should return structured errors with appropriate codes
+4. **エラーハンドリング** (`internal/errors/errors.go`)
+   - 構造化されたエラーコード(1xxx:接続、2xxx:検証、4xxx:セキュリティ、5xxx:タイムアウト)
+   - `QFMCPError`はエラーをコードとコンテキストでラップ
+   - すべてのツールエラーは適切なコードを持つ構造化されたエラーを返す必要があります
 
-5. **Logging** (`internal/logz/logger.go`)
-   - Uses zerolog for structured JSON logging
-   - All logs go to stderr (stdout is reserved for MCP protocol)
-   - Set LOG_LEVEL environment variable to control verbosity
+5. **ロギング** (`internal/logz/logger.go`)
+   - 構造化されたJSONロギングにzerologを使用
+   - すべてのログはstderrに出力(stdoutはMCPプロトコル用に予約)
+   - LOG_LEVEL環境変数を設定して詳細度を制御
 
-## Critical Implementation Details
+## 重要な実装詳細
 
-### Neovim RPC Client Pattern
+### Neovim RPCクライアントパターン
 
-When using the neovim/go-client library, you **must** start the message handler in a goroutine:
+neovim/go-clientライブラリを使用する場合、メッセージハンドラをgoroutineで起動する**必要があります**:
 
 ```go
 nvimClient, _ := nvim.New(conn, conn, conn, nil)
 go func() {
-    nvimClient.Serve()  // REQUIRED - without this, RPC calls hang forever
+    nvimClient.Serve()  // 必須 - これがないとRPC呼び出しが永久にハングします
 }()
-time.Sleep(100 * time.Millisecond)  // Give handler time to start
+time.Sleep(100 * time.Millisecond)  // ハンドラの起動に時間を与える
 ```
 
-See `internal/nvim/client.go:67-75` for the canonical implementation.
+正規の実装については`internal/nvim/client.go:67-75`を参照してください。
 
-### Timeout Pattern
+### タイムアウトパターン
 
-All Neovim operations use a timeout pattern to prevent hangs:
+すべてのNeovim操作はハングを防ぐためにタイムアウトパターンを使用します:
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
@@ -124,105 +124,105 @@ case <-ctx.Done():
 }
 ```
 
-This pattern is used in `Command()`, `Eval()`, and `Call()` methods in `internal/nvim/client.go`.
+このパターンは`internal/nvim/client.go`の`Command()`、`Eval()`、`Call()`メソッドで使用されています。
 
-### Security: Command Whitelist
+### セキュリティ: コマンドホワイトリスト
 
-The `vim.cmd` tool enforces a strict command whitelist in `internal/tools/vim_cmd.go:13-36`. Only approved commands can be executed. When adding new commands:
+`vim.cmd`ツールは`internal/tools/vim_cmd.go:13-36`で厳格なコマンドホワイトリストを強制します。承認されたコマンドのみが実行可能です。新しいコマンドを追加する場合:
 
-1. Add to `allowedCommands` slice
-2. Check for dangerous characters (pipes, semicolons, shell escapes)
-3. Return `errors.ErrCommandNotAllowed` (code 4001) for violations
+1. `allowedCommands`スライスに追加
+2. 危険な文字(パイプ、セミコロン、シェルエスケープ)をチェック
+3. 違反に対して`errors.ErrCommandNotAllowed`(コード4001)を返す
 
-### Hook System Integration
+### フックシステム統合
 
-The server has a graceful fallback strategy:
-- Checks for hook system availability on startup
-- Logs warning if not found but continues operation
-- Tools that require hooks return specific errors at runtime
-- `SetList` and `Jump` tools prefer hook API when available but fall back to standard Vim commands
+サーバーには優雅なフォールバック戦略があります:
+- 起動時にフックシステムの可用性をチェック
+- 見つからない場合は警告をログに記録するが操作は継続
+- フックを必要とするツールは実行時に特定のエラーを返す
+- `SetList`と`Jump`ツールは利用可能な場合はフックAPIを優先しますが、標準のVimコマンドにフォールバック
 
-Check implementation in `internal/nvim/client.go:238-262` and tool files.
+実装は`internal/nvim/client.go:238-262`とツールファイルを確認してください。
 
-## Testing Strategy
+## テスト戦略
 
-### Unit Tests
-- Test individual tool parameter parsing and validation
-- Mock Neovim client responses
-- Focus on error handling and edge cases
+### ユニットテスト
+- 個々のツールのパラメータ解析と検証をテスト
+- Neovimクライアントのレスポンスをモック
+- エラーハンドリングとエッジケースに焦点
 
-### Integration Tests
-- Require a real Neovim instance with `--listen` flag
-- Use `setup_test.sh` to start Neovim in headless mode
-- Test actual RPC communication and quickfix operations
-- See `test/integration_test.go` for examples
+### 統合テスト
+- `--listen`フラグを持つ実際のNeovimインスタンスが必要
+- `setup_test.sh`を使用してNeovimをヘッドレスモードで起動
+- 実際のRPC通信とquickfix操作をテスト
+- 例については`test/integration_test.go`を参照
 
-### Manual Testing
-1. Start Neovim: `nvim --listen /tmp/nvim.sock`
-2. Build and run server: `go build -o qf-mcp ./cmd/qf-mcp && ./qf-mcp --nvim-address /tmp/nvim.sock`
-3. Send MCP messages via stdin (JSON-RPC format)
+### 手動テスト
+1. Neovimを起動: `nvim --listen /tmp/nvim.sock`
+2. サーバーをビルドして実行: `go build -o qf-mcp ./cmd/qf-mcp && ./qf-mcp --nvim-address /tmp/nvim.sock`
+3. stdin経由でMCPメッセージを送信(JSON-RPC形式)
 
-## Debugging
+## デバッグ
 
-### Enable Debug Logging
+### デバッグログの有効化
 ```bash
 LOG_LEVEL=debug qf-mcp --nvim-address /tmp/nvim.sock
 ```
 
-### Common Issues
+### よくある問題
 
-**Timeout errors (5001)**:
-- Check if Neovim is responsive
-- Look for long-running processes in Neovim
-- Verify the RPC connection with `:echo serverstart('/tmp/nvim.sock')` in Neovim
+**タイムアウトエラー (5001)**:
+- Neovimが応答しているかチェック
+- Neovimで長時間実行されているプロセスを探す
+- Neovimで`:echo serverstart('/tmp/nvim.sock')`を使用してRPC接続を確認
 
-**Connection refused (1004)**:
-- Verify Neovim is running: `ls -l /tmp/nvim.sock`
-- Check socket permissions match the user running qf-mcp
-- Ensure Neovim was started with `--listen` or `serverstart()` was called
+**接続拒否 (1004)**:
+- Neovimが実行中か確認: `ls -l /tmp/nvim.sock`
+- ソケットのパーミッションがqf-mcpを実行するユーザーと一致するかチェック
+- Neovimが`--listen`で起動されたか、または`serverstart()`が呼び出されたことを確認
 
-**Command not allowed (4001)**:
-- Command is not in whitelist - check `internal/tools/vim_cmd.go:13-36`
-- Add to whitelist if safe, otherwise use `qf.add_hooks` for custom VimScript
+**コマンドが許可されていない (4001)**:
+- コマンドがホワイトリストにありません - `internal/tools/vim_cmd.go:13-36`を確認
+- 安全であればホワイトリストに追加、そうでなければカスタムVimScriptには`qf.add_hooks`を使用
 
-## Dependencies
+## 依存関係
 
-- `github.com/modelcontextprotocol/go-sdk` - MCP protocol implementation
-- `github.com/neovim/go-client` - Neovim RPC client (msgpack-rpc)
-- `github.com/rs/zerolog` - Structured logging
+- `github.com/modelcontextprotocol/go-sdk` - MCPプロトコル実装
+- `github.com/neovim/go-client` - Neovim RPCクライアント(msgpack-rpc)
+- `github.com/rs/zerolog` - 構造化ロギング
 
-Go version: 1.23.0 (see `go.mod`)
+Goバージョン: 1.23.0 (`go.mod`を参照)
 
-## MCP Protocol Details
+## MCPプロトコル詳細
 
-The server uses stdio transport:
-- Reads JSON-RPC messages from stdin
-- Writes responses to stdout
-- Logs to stderr (never pollute stdout)
+サーバーはstdioトランスポートを使用します:
+- stdinからJSON-RPCメッセージを読み取り
+- stdoutにレスポンスを書き込み
+- stderrにログ出力(決してstdoutを汚染しない)
 
-All tool handlers follow the pattern in `internal/tools/register.go`:
-1. Parse `CallToolRequest.Params.Arguments` as JSON
-2. Validate parameters against schema
-3. Execute tool logic
-4. Return `CallToolResult` with JSON content or error
+すべてのツールハンドラは`internal/tools/register.go`のパターンに従います:
+1. `CallToolRequest.Params.Arguments`をJSONとして解析
+2. スキーマに対してパラメータを検証
+3. ツールロジックを実行
+4. JSONコンテンツまたはエラーを持つ`CallToolResult`を返す
 
-## Code Patterns
+## コードパターン
 
-### Error Returns
-Always use structured errors:
+### エラーの返却
+常に構造化されたエラーを使用:
 ```go
 return errors.Newf(errors.ErrTimeout, err, "operation timed out: %s", op)
 ```
 
-### Logging
-Use structured logging with context:
+### ロギング
+コンテキストを持つ構造化ロギングを使用:
 ```go
 t.logger.Info().Str("command", cmd).Msg("Executing command")
 ```
 
-### Tool Registration
-Each tool needs:
-1. Implementation in `internal/tools/tool_name.go`
-2. Registration function in `internal/tools/register.go`
-3. Input schema function
-4. Parameter parsing function
+### ツール登録
+各ツールには以下が必要:
+1. `internal/tools/tool_name.go`での実装
+2. `internal/tools/register.go`での登録関数
+3. 入力スキーマ関数
+4. パラメータ解析関数
