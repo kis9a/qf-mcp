@@ -15,17 +15,18 @@ qf-mcpは、AIアシスタントとVimの強力なquickfixシステムの橋渡�
 
 ## 機能
 
-- **6つのMCPツール** による包括的なquickfix制御:
+- **7つのMCPツール** による包括的なquickfix制御:
   - `qf.set_list` - quickfixまたはlocation listの作成・追加
   - `qf.get_cursor_item` - 現在のquickfixアイテムの詳細取得
+  - `qf.get_list` - quickfixリスト全体の取得
   - `qf.jump` - quickfixアイテム間のナビゲーション
-  - `qf.add_hooks` - quickfix操作への動的フック追加
+  - `qf.add_hooks` - quickfix操作への動的フック追加（`--allow-hooks` を付けたときだけ）
   - `vim.cmd` - ホワイトリストに登録されたVimコマンドの実行
   - `health_check` - サーバーステータスの確認
 
 - **Neovim RPC統合** - UnixソケットまたはTCP経由の直接通信
 - **Wayland互換** - X11依存なし、Neovimが動作するすべての環境で動作
-- **セキュリティファースト設計** - コマンドホワイトリストにより任意のコード実行を防止
+- **コマンドホワイトリスト** - `vim.cmd` は登録済みのコマンドだけを実行。任意のコマンドを動かせる `qf.add_hooks` は、起動時に許可したときだけ提供
 - **拡張可能なフックシステム** - quickfix操作にカスタム動作を追加
 - **構造化エラーハンドリング** - デバッグ用の詳細なエラーコードとメッセージ
 
@@ -76,9 +77,12 @@ qf-mcp --nvim-address /tmp/nvim.sock
   ],
   "title": "Lint Errors",
   "contextKey": "lint-context",
-  "useLocationList": false
+  "useLocationList": false,
+  "action": "r"
 }
 ```
+
+`action` は `"r"`（置き換え、省略時）、`"a"`（追加）、`" "`（新しいリスト）。追加のときは、`title` と `contextKey` を省くと元のまま残ります。
 
 **使用例:**
 - linter/コンパイラ出力からquickfixに追加
@@ -116,7 +120,7 @@ quickfixリスト内をナビゲートします。
 **入力スキーマ:**
 ```json
 {
-  "operation": "next"
+  "op": "next"
 }
 ```
 
@@ -130,16 +134,22 @@ quickfixリスト内をナビゲートします。
 
 quickfix操作に動的フックを追加します。
 
-**注意**: このツールには **vim-qfhooks プラグイン** が必要です。
+**注意**: このツールには **vim-qfhooks プラグイン** が必要です。フックには任意のVimコマンド（`!` による外部コマンドも）を書けるので、AIに任せてよいときだけ、`qf-mcp --allow-hooks` で起動してください。付けなければ、このツールはAIに見えません。
+
+同じ `contextKey`（または `titlePattern`）のフックは置き換わります。ほかのキーのフックは変わりません。
 
 **入力スキーマ:**
 ```json
 {
   "contextKey": "my-context",
-  "hooks": {
-    "on_qf_open": "echo 'Quickfix opened'",
-    "on_qf_close": "echo 'Quickfix closed'"
-  }
+  "hooks": [
+    {
+      "cmds": ["copen"],
+      "stage": "after",
+      "hook": "echo 'Quickfix opened'",
+      "priority": 10
+    }
+  ]
 }
 ```
 
@@ -155,15 +165,15 @@ quickfix操作に動的フックを追加します。
 **入力スキーマ:**
 ```json
 {
-  "command": "copen"
+  "cmd": "copen"
 }
 ```
 
 **ホワイトリスト登録コマンド:**
-- `copen`, `cclose`, `lopen`, `lclose` - Quickfix/location listウィンドウ
-- `cnext`, `cprev`, `lnext`, `lprev` - ナビゲーション
+- `copen`, `cclose`, `clist`, `lopen`, `lclose`, `llist`, `botright copen`, `botright lopen` - Quickfix/location listの表示
+- `cnext`, `cprev`, `cfirst`, `clast`, `cc`, `lnext`, `lprev`, `lfirst`, `llast`, `ll` - ナビゲーション
 - `cnfile`, `cpfile`, `lnfile`, `lpfile` - ファイル間ナビゲーション
-- `cfirst`, `clast`, `cc` - ジャンプコマンド
+- `bdelete`, `quit` - バッファとウィンドウを閉じる
 
 **セキュリティ注意**: その他のコマンドは任意のコード実行を防ぐためブロックされます。
 
@@ -180,10 +190,12 @@ Neovim接続とフックシステムの可用性を確認します。
 ```json
 {
   "neovimConnected": true,
-  "hookSystemAvailable": true,
+  "qfhooksInstalled": true,
   "version": {
-    "nvim": "0.10.0",
-    "api": "12"
+    "major": "0",
+    "minor": "12",
+    "patch": "4",
+    "api_level": "14"
   }
 }
 ```
@@ -297,9 +309,10 @@ vim.fn.serverstart('/tmp/nvim.sock')
 
 ### フックシステムが利用不可
 
-**症状:** health_checkで `hookSystemAvailable: false`
+**症状:** health_checkで `qfhooksInstalled: false`、または `qf.add_hooks` がツールの一覧に出ない
 
 **解決方法:**
+- `--allow-hooks` を付けて起動しているか確認
 - フックシステムはオプション、基本機能はこれなしでも動作します
 - フックを有効にするには、vim-qfhooksプラグインをインストール:
   ```vim
@@ -317,7 +330,7 @@ vim.fn.serverstart('/tmp/nvim.sock')
 **解決方法:**
 - ホワイトリスト登録コマンドのみ使用（vim.cmdドキュメント参照）
 - 新しいコマンドをホワイトリストに追加する場合はPRを提出
-- カスタムVimScript実行にはqf.add_hooksを使用
+- カスタムVimScript実行にはqf.add_hooksを使用（`--allow-hooks` が必要）
 
 ### パーミッションエラー
 
@@ -342,8 +355,7 @@ go build -o qf-mcp ./cmd/qf-mcp
 # テストを実行
 go test ./... -v
 
-# 統合テストを実行（Neovim必須）
-./test/setup_test.sh go test ./test/... -v
+# Neovimがあれば、統合テストは設定を読まないNeovimを自分で起動します
 ```
 
 ### プロジェクト構造

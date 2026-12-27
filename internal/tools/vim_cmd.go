@@ -35,12 +35,16 @@ var allowedCommands = []string{
 	"cprev",  // Jump to previous quickfix item (safe: navigation)
 	"cfirst", // Jump to first quickfix item (safe: navigation)
 	"clast",  // Jump to last quickfix item (safe: navigation)
+	"cnfile", // Jump to the first item in the next file (safe: navigation)
+	"cpfile", // Jump to the last item in the previous file (safe: navigation)
 
 	// Location list navigation - parallel to quickfix navigation
 	"lnext",  // Jump to next location item (safe: navigation)
 	"lprev",  // Jump to previous location item (safe: navigation)
 	"lfirst", // Jump to first location item (safe: navigation)
 	"llast",  // Jump to last location item (safe: navigation)
+	"lnfile", // Jump to the first item in the next file (safe: navigation)
+	"lpfile", // Jump to the last item in the previous file (safe: navigation)
 
 	// Window positioning - enhances user experience
 	"botright copen", // Open quickfix at bottom-right (safe: UI layout)

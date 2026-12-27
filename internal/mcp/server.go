@@ -18,7 +18,8 @@ type Server struct {
 
 // NewServer creates and configures a new MCP server instance
 // If nvimAddress is empty, it will attempt to discover a Neovim instance
-func NewServer(nvimAddress string) (*Server, error) {
+// allowHooks also offers qf.add_hooks, which can run any Vim command.
+func NewServer(nvimAddress string, allowHooks bool) (*Server, error) {
 	logz.Logger.Info().Msg("Creating new MCP server")
 
 	var nvimClient *nvim.Client
@@ -63,7 +64,7 @@ func NewServer(nvimAddress string) (*Server, error) {
 		Str("version", "1.0.0").
 		Msg("MCP server created")
 
-	if err := tools.RegisterTools(mcpServer, nvimClient, logz.Logger); err != nil {
+	if err := tools.RegisterTools(mcpServer, nvimClient, logz.Logger, allowHooks); err != nil {
 		logz.Logger.Error().Err(err).Msg("Failed to register MCP tools")
 		nvimClient.Close()
 		return nil, err
@@ -75,7 +76,7 @@ func NewServer(nvimAddress string) (*Server, error) {
 	}, nil
 }
 
-// Run starts the MCP server on stdio transport
+// Run serves on stdio until ctx is done or the client closes the connection.
 func (s *Server) Run(ctx context.Context) error {
 	logz.Logger.Info().Msg("Starting MCP server on stdio transport")
 
@@ -92,7 +93,13 @@ func (s *Server) Run(ctx context.Context) error {
 
 	logz.Logger.Info().Msg("MCP server running and waiting for messages")
 
-	<-ctx.Done()
+	left := make(chan error, 1)
+	go func() { left <- session.Wait() }()
+	select {
+	case <-ctx.Done():
+	case err := <-left:
+		logz.Logger.Info().Err(err).Msg("MCP client left")
+	}
 	logz.Logger.Info().Msg("MCP server shutting down")
 
 	if s.nvim != nil {

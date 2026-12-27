@@ -319,7 +319,7 @@ Press Ctrl+C to stop the server.
    - `qf.set_list`
    - `qf.get_cursor_item`
    - `qf.jump`
-   - `qf.add_hooks`
+   - `qf.add_hooks` (only with `--allow-hooks`)
    - `vim.cmd`
    - `health_check`
 
@@ -333,7 +333,7 @@ Use the health_check tool to verify the qf-mcp server is working correctly.
 
 Claude should respond with the health check results, showing:
 - `neovimConnected: true`
-- `hookSystemAvailable: true` (if hook system installed) or `false` (if not)
+- `qfhooksInstalled: true` (if hook system installed) or `false` (if not)
 
 ### Step 5: Test Basic Functionality
 
@@ -424,7 +424,7 @@ Claude should:
 
 ### Hook System Not Detected
 
-**Symptom:** `hookSystemAvailable: false` in health check
+**Symptom:** `qfhooksInstalled: false` in health check
 
 **This is OK:** The server works without the hook system. You'll just miss advanced hook features.
 

@@ -121,7 +121,7 @@ func TestSetList(t *testing.T) {
 				Items: []tools.QFItem{},
 				Title: "Empty List",
 			},
-			wantErr: false,
+			wantErr: true,
 		},
 		{
 			name: "with context key",
@@ -352,6 +352,10 @@ func TestVimCmd(t *testing.T) {
 	defer client.Close()
 
 	toolsInstance := tools.NewTools(client, zerolog.New(os.Stderr))
+
+	if _, err := toolsInstance.SetList(tools.SetListParams{Items: []tools.QFItem{{File: "a", Lnum: 1, Text: "x"}, {File: "b", Lnum: 1, Text: "y"}}}); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name    string
@@ -597,27 +601,52 @@ func TestConcurrency(t *testing.T) {
 	t.Log("Successfully executed multiple operations in sequence")
 }
 
-// setupNeovimClient is a helper that sets up a Neovim client for testing
-// It skips the test if NVIM_TEST_ADDRESS is not set
+// setupNeovimClient connects to NVIM_TEST_ADDRESS, or to a Neovim of its own
+// that reads no user configuration. It skips only when nvim is not installed.
 func setupNeovimClient(t *testing.T) *nvim.Client {
 	t.Helper()
 
-	nvimAddr := os.Getenv("NVIM_TEST_ADDRESS")
-	if nvimAddr == "" {
-		t.Skip("NVIM_TEST_ADDRESS not set, skipping test. " +
-			"Start Neovim with: nvim --listen /tmp/nvim-test.sock --headless")
+	address := os.Getenv("NVIM_TEST_ADDRESS")
+	if address == "" {
+		address = startNeovim(t)
 	}
-
-	client, err := nvim.Connect(nvimAddr)
+	client, err := nvim.Connect(address)
 	if err != nil {
-		t.Fatalf("Failed to connect to Neovim at %s: %v", nvimAddr, err)
+		t.Fatalf("Failed to connect to Neovim at %s: %v", address, err)
 	}
-
-	t.Cleanup(func() {
-		client.Close()
-	})
-
+	t.Cleanup(func() { client.Close() })
 	return client
+}
+
+func startNeovim(t *testing.T) string {
+	t.Helper()
+	bin, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("nvim is not installed")
+	}
+	dir, err := os.MkdirTemp("", "qf") // t.TempDir() can exceed the length limit of a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	address := filepath.Join(dir, "s")
+	cmd := exec.Command(bin, "--clean", "--headless", "-n", "-i", "NONE", "--cmd", "set hidden", "--listen", address)
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	for range 100 {
+		if _, err := os.Stat(address); err == nil {
+			return address
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("Neovim did not start listening")
+	return ""
 }
 
 // TestWithHeadlessNeovim demonstrates how to run tests with a managed Neovim instance
@@ -626,27 +655,7 @@ func TestWithHeadlessNeovim(t *testing.T) {
 		t.Skip("Skipping headless Neovim test in short mode")
 	}
 
-	tmpDir := t.TempDir()
-	socketPath := filepath.Join(tmpDir, "nvim.sock")
-
-	cmd := exec.Command("nvim",
-		"--listen", socketPath,
-		"--headless",
-		"--cmd", "set noswapfile")
-
-	if err := cmd.Start(); err != nil {
-		t.Skipf("Failed to start Neovim: %v (nvim may not be installed)", err)
-	}
-
-	t.Cleanup(func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-		}
-	})
-
-	time.Sleep(500 * time.Millisecond)
-
+	socketPath := startNeovim(t)
 	client, err := nvim.Connect(socketPath)
 	if err != nil {
 		t.Fatalf("Failed to connect to headless Neovim: %v", err)
