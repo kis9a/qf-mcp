@@ -27,7 +27,7 @@ Before installing, ensure you have:
 - **Go 1.23 or later** (for building from source)
   ```bash
   go version
-  # Should show go1.21 or higher
+  # Should show go1.23 or higher
   ```
 
 ### Optional
@@ -441,7 +441,7 @@ Claude should:
 **Solutions:**
 1. Verify Go version:
    ```bash
-   go version  # Should be 1.21+
+   go version  # Should be 1.23+
    ```
 2. Clean and retry:
    ```bash

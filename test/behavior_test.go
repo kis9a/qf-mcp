@@ -3,6 +3,8 @@ package test
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,7 +176,7 @@ func TestServer(t *testing.T) {
 			if err != nil {
 				t.Errorf("exit: %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(1500 * time.Millisecond): // less than it waits for a hanging Neovim
 			t.Error("the server is still running after the client left")
 		}
 	}
@@ -257,5 +259,33 @@ func TestServer_ExitsWhileNeovimHangs(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Errorf("%s: the server is still running", how)
 		}
+	}
+}
+
+// Neovim may hang while the server is still connecting to it.
+func TestServer_StopsWhileConnecting(t *testing.T) {
+	address := filepath.Join("/tmp", fmt.Sprintf("qf-hang-%d", os.Getpid()))
+	l, err := net.Listen("unix", address) // accepts and never answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	bin := filepath.Join(t.TempDir(), "qf-mcp")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/qf-mcp").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	cmd := exec.Command(bin, "--nvim-address", address)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	time.Sleep(500 * time.Millisecond)
+	cmd.Process.Signal(syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Error("SIGTERM did not stop the server")
 	}
 }
