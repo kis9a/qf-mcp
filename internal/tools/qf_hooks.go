@@ -30,19 +30,15 @@ func (t *Tools) AddHooks(params AddHooksParams) (map[string]bool, error) {
 		Int("hooksCount", len(params.Hooks)).
 		Msg("Adding qfhooks hooks")
 
-	luaCode, err := buildAddHooksLua(varName, key, params.Hooks)
-	if err != nil {
-		t.logger.Error().Err(err).Msg("Failed to build Lua code for hooks")
-		return nil, errors.Newf(
-			errors.ErrUnknown,
-			err,
-			"failed to build hooks configuration",
-		)
+	if err := t.nvim.CheckQfHooks(); err != nil {
+		return nil, err
 	}
 
-	t.logger.Debug().Str("lua", luaCode).Msg("Executing Lua code to add hooks")
-	err = t.nvim.Command(fmt.Sprintf("lua %s", luaCode))
+	cmd, err := buildAddHooksCommand(varName, key, params.Hooks)
 	if err != nil {
+		return nil, errors.Newf(errors.ErrUnknown, err, "failed to build hooks configuration")
+	}
+	if err := t.nvim.Command(cmd); err != nil {
 		t.logger.Error().
 			Err(err).
 			Str("varName", varName).
@@ -132,68 +128,35 @@ func validateHook(hook Hook, index int) error {
 	return nil
 }
 
-// Uses Lua long brackets [[...]] to prevent injection attacks
-func buildAddHooksLua(varName string, key string, hooks []Hook) (string, error) {
-	var luaHooks []string
-	for _, hook := range hooks {
-		cmds := make([]string, len(hook.Cmds))
-		for i, cmd := range hook.Cmds {
-			cmds[i] = fmt.Sprintf("[[%s]]", cmd)
+// buildAddHooksCommand returns the :let that sets the hooks of one key and
+// leaves the other keys alone. It is Vim script and not Lua because vim.g.x is
+// a copy: changing an entry of it changes nothing. The key and the hooks are
+// passed as JSON in a single-quoted string, where only a quote is special.
+func buildAddHooksCommand(varName, key string, hooks []Hook) (string, error) {
+	hooks = append([]Hook(nil), hooks...)
+	for i := range hooks {
+		if hooks[i].Priority == 0 {
+			hooks[i].Priority = 10
 		}
-		cmdsStr := strings.Join(cmds, ", ")
-
-		priority := hook.Priority
-		if priority == 0 {
-			priority = 10
-		}
-
-		luaHook := fmt.Sprintf(
-			"{cmds = {%s}, stage = [[%s]], hook = [[%s]], priority = %d}",
-			cmdsStr,
-			hook.Stage,
-			hook.Hook,
-			priority,
-		)
-		luaHooks = append(luaHooks, luaHook)
 	}
-
-	// We use a local variable to avoid direct bracket nesting issues
-	luaCode := fmt.Sprintf(`
-		if vim.g.%s == nil then
-			vim.g.%s = {}
-		end
-		local key = [[%s]]
-		vim.g.%s[key] = {%s}
-	`,
-		varName,
-		varName,
-		key,
-		varName,
-		strings.Join(luaHooks, ", "),
-	)
-
-	luaCode = strings.TrimSpace(luaCode)
-	luaCode = strings.ReplaceAll(luaCode, "\n", " ")
-	luaCode = strings.ReplaceAll(luaCode, "\t", "")
-
-	return luaCode, nil
+	k, err := vimJSON(key)
+	if err != nil {
+		return "", err
+	}
+	v, err := vimJSON(hooks)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("let g:%s[%s] = %s", varName, k, v), nil
 }
 
-// escapeLuaString escapes special characters in Lua strings
-// DEPRECATED: This function is no longer used as we use Lua long brackets [[...]]
-// for all string literals to prevent injection attacks. This provides better
-// security than manual escaping and eliminates the risk of missed edge cases.
-// Kept for backward compatibility if needed in the future.
-func escapeLuaString(s string) string {
-	// Escape backslashes first
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	// Escape single quotes
-	s = strings.ReplaceAll(s, `'`, `\'`)
-	// Escape newlines
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	// Escape carriage returns
-	s = strings.ReplaceAll(s, "\r", `\r`)
-	return s
+// vimJSON returns a Vim expression that evaluates to v.
+func vimJSON(v interface{}) (string, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return "json_decode('" + strings.ReplaceAll(string(data), "'", "''") + "')", nil
 }
 
 func parseAddHooksParams(args map[string]interface{}) (AddHooksParams, error) {

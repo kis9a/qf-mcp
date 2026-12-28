@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/kis9a/qf-mcp/internal/errors"
 )
@@ -25,6 +26,20 @@ func (t *Tools) SetList(params SetListParams) (SetListResult, error) {
 		)
 	}
 
+	for i, item := range params.Items {
+		// Jumping to "term://cmd" runs cmd in a shell. Plugins give other
+		// schemes a meaning too, and none of them is a file.
+		if strings.Contains(item.File, "://") {
+			return SetListResult{}, errors.Newf(
+				errors.ErrInvalidInput,
+				nil,
+				"item[%d].file must be a file path, not a URL (got %q)",
+				i,
+				item.File,
+			)
+		}
+	}
+
 	hasHookAPI, err := t.nvim.HasFunc("qfhooks#api#set_qf")
 	if err != nil {
 		t.logger.Warn().Err(err).Msg("Failed to check for hook API, falling back to standard setqflist")
@@ -33,7 +48,8 @@ func (t *Tools) SetList(params SetListParams) (SetListResult, error) {
 
 	var warning string
 	var cmdErr error
-	if hasHookAPI && !params.UseLocationList {
+	replace := params.Action == "" || params.Action == "r"
+	if hasHookAPI && !params.UseLocationList && replace { // the hook API can only replace
 		warning, cmdErr = t.setListViaHookAPI(params)
 	} else {
 		warning, cmdErr = t.setListViaStandardAPI(params)
@@ -59,16 +75,6 @@ func (t *Tools) SetList(params SetListParams) (SetListResult, error) {
 
 func (t *Tools) setListViaHookAPI(params SetListParams) (string, error) {
 	t.logger.Debug().Msg("Using hook API path")
-
-	var warning string
-	// Note: Hook API may not support action parameter
-	// It typically replaces the list by default
-	if params.Action != "" && params.Action != "r" {
-		warning = fmt.Sprintf("Action parameter '%s' is not supported via hook API, using default behavior (replace)", params.Action)
-		t.logger.Warn().
-			Str("action", params.Action).
-			Msg(warning)
-	}
 
 	vimItems := make([]map[string]interface{}, len(params.Items))
 	for i, item := range params.Items {
@@ -106,7 +112,7 @@ func (t *Tools) setListViaHookAPI(params SetListParams) (string, error) {
 		)
 	}
 
-	return warning, nil
+	return "", nil
 }
 
 func (t *Tools) setListViaStandardAPI(params SetListParams) (string, error) {
@@ -130,35 +136,6 @@ func (t *Tools) setListViaStandardAPI(params SetListParams) (string, error) {
 		setFuncName = "setloclist"
 	}
 
-	if params.Title != "" || params.ContextKey != "" {
-		props := make(map[string]interface{})
-		if params.Title != "" {
-			props["title"] = params.Title
-		}
-		if params.ContextKey != "" {
-			context := map[string]interface{}{
-				"qfhooks": params.ContextKey,
-			}
-			props["context"] = context
-		}
-
-		var setArgs []interface{}
-		if params.UseLocationList {
-			setArgs = []interface{}{0, []interface{}{}, "r", props}
-		} else {
-			setArgs = []interface{}{[]interface{}{}, "r", props}
-		}
-
-		var result interface{}
-		if err := t.nvim.Call(setFuncName, &result, setArgs...); err != nil {
-			return "", errors.Newf(
-				errors.ErrUnknown,
-				err,
-				"failed to set quickfix properties",
-			)
-		}
-	}
-
 	// Determine action: default to 'r' (replace), but allow user override
 	action := params.Action
 	if action == "" {
@@ -175,20 +152,34 @@ func (t *Tools) setListViaStandardAPI(params SetListParams) (string, error) {
 		)
 	}
 
-	var setArgs []interface{}
-	if params.UseLocationList {
-		setArgs = []interface{}{0, vimItems, action}
-	} else {
-		setArgs = []interface{}{vimItems, action}
+	// One call sets everything: replacing the items afterwards would reset the
+	// title, and a new list would leave the title on the old one. An appended
+	// list keeps its title and context unless new ones are given.
+	what := map[string]interface{}{"items": vimItems}
+	if params.Title != "" || action != "a" {
+		what["title"] = params.Title
+	}
+	if params.ContextKey != "" {
+		what["context"] = map[string]interface{}{"qfhooks": params.ContextKey}
+	} else if action != "a" {
+		what["context"] = ""
 	}
 
-	var result interface{}
+	setArgs := []interface{}{[]interface{}{}, action, what}
+	if params.UseLocationList {
+		setArgs = append([]interface{}{0}, setArgs...)
+	}
+
+	var result int
 	if err := t.nvim.Call(setFuncName, &result, setArgs...); err != nil {
 		return "", errors.Newf(
 			errors.ErrUnknown,
 			err,
 			"failed to set quickfix items",
 		)
+	}
+	if result != 0 {
+		return "", errors.Newf(errors.ErrUnknown, nil, "%s failed (%d)", setFuncName, result)
 	}
 
 	return "", nil

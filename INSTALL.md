@@ -24,10 +24,10 @@ Before installing, ensure you have:
   # Should show NVIM v0.9.0 or higher
   ```
 
-- **Go 1.21 or later** (for building from source)
+- **Go 1.23 or later** (for building from source)
   ```bash
   go version
-  # Should show go1.21 or higher
+  # Should show go1.23 or higher
   ```
 
 ### Optional
@@ -319,7 +319,7 @@ Press Ctrl+C to stop the server.
    - `qf.set_list`
    - `qf.get_cursor_item`
    - `qf.jump`
-   - `qf.add_hooks`
+   - `qf.add_hooks` (only with `--allow-hooks`)
    - `vim.cmd`
    - `health_check`
 
@@ -333,7 +333,7 @@ Use the health_check tool to verify the qf-mcp server is working correctly.
 
 Claude should respond with the health check results, showing:
 - `neovimConnected: true`
-- `hookSystemAvailable: true` (if hook system installed) or `false` (if not)
+- `qfhooksInstalled: true` (if hook system installed) or `false` (if not)
 
 ### Step 5: Test Basic Functionality
 
@@ -424,14 +424,15 @@ Claude should:
 
 ### Hook System Not Detected
 
-**Symptom:** `hookSystemAvailable: false` in health check
+**Symptom:** `qfhooksInstalled: false` in health check
 
 **This is OK:** The server works without the hook system. You'll just miss advanced hook features.
 
 **To enable hooks:**
-1. Install the qf-mcp Vim plugin (instructions available separately)
+1. Install the vim-qfhooks plugin
 2. Restart Neovim
 3. Verify the plugin is loaded
+4. To let the client add hooks itself, start the server with `--allow-hooks`. Hooks can run any Vim command
 
 ### Build Errors
 
@@ -440,7 +441,7 @@ Claude should:
 **Solutions:**
 1. Verify Go version:
    ```bash
-   go version  # Should be 1.21+
+   go version  # Should be 1.23+
    ```
 2. Clean and retry:
    ```bash

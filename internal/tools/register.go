@@ -9,8 +9,9 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// RegisterTools registers all MCP tools with the server
-func RegisterTools(server *mcp.Server, nvimClient *nvim.Client, logger zerolog.Logger) error {
+// RegisterTools registers the MCP tools with the server. qf.add_hooks lets the
+// client run any Vim command, so it is registered only when allowHooks is set.
+func RegisterTools(server *mcp.Server, nvimClient *nvim.Client, logger zerolog.Logger, allowHooks bool) error {
 	tools := NewTools(nvimClient, logger)
 
 	logger.Info().Msg("Registering MCP tools")
@@ -27,8 +28,10 @@ func RegisterTools(server *mcp.Server, nvimClient *nvim.Client, logger zerolog.L
 	registerJumpTool(server, tools)
 	logger.Info().Msg("Registered tool: qf.jump")
 
-	registerAddHooksTool(server, tools)
-	logger.Info().Msg("Registered tool: qf.add_hooks")
+	if allowHooks {
+		registerAddHooksTool(server, tools)
+		logger.Info().Msg("Registered tool: qf.add_hooks")
+	}
 
 	registerVimCmdTool(server, tools)
 	logger.Info().Msg("Registered tool: vim.cmd")
@@ -36,7 +39,7 @@ func RegisterTools(server *mcp.Server, nvimClient *nvim.Client, logger zerolog.L
 	registerHealthCheckTool(server, tools)
 	logger.Info().Msg("Registered tool: health_check")
 
-	logger.Info().Int("count", 7).Msg("Successfully registered all MCP tools")
+	logger.Info().Msg("Successfully registered all MCP tools")
 	return nil
 }
 
@@ -143,7 +146,7 @@ func registerAddHooksTool(server *mcp.Server, tools *Tools) {
 
 	server.AddTool(&mcp.Tool{
 		Name:        "qf.add_hooks",
-		Description: "Add qfhooks hooks to context or title configuration. Allows dynamic hook registration for quickfix list automation.",
+		Description: "Add qfhooks hooks to context or title configuration, replacing the hooks of that key. Hooks run any Vim command when the quickfix list is used.",
 		InputSchema: AddHooksInputSchema(),
 	}, handler)
 }

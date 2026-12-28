@@ -14,6 +14,7 @@ import (
 
 func main() {
 	nvimAddress := flag.String("nvim-address", "", "Neovim RPC address (Unix socket path or TCP address like localhost:6666). If not specified, uses NVIM_LISTEN_ADDRESS environment variable.")
+	allowHooks := flag.Bool("allow-hooks", false, "Also offer qf.add_hooks, which lets the client run any Vim command (needs vim-qfhooks).")
 	flag.Parse()
 
 	logz.Init()
@@ -37,6 +38,15 @@ func main() {
 			Msg("Using --nvim-address from command line")
 	}
 
+	server, err := mcp.NewServer(addr, *allowHooks)
+	if err != nil {
+		logz.Logger.Fatal().Err(err).Msg("Failed to create MCP server")
+	}
+
+	logz.Logger.Info().Msg("MCP server initialized successfully")
+
+	// Until here a signal just ends the process: a Neovim that hangs would hold up
+	// an orderly exit.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -50,13 +60,6 @@ func main() {
 			Msg("Received shutdown signal")
 		cancel()
 	}()
-
-	server, err := mcp.NewServer(addr)
-	if err != nil {
-		logz.Logger.Fatal().Err(err).Msg("Failed to create MCP server")
-	}
-
-	logz.Logger.Info().Msg("MCP server initialized successfully")
 
 	if err := server.Run(ctx); err != nil && err != context.Canceled {
 		logz.Logger.Error().Err(err).Msg("MCP server error")
