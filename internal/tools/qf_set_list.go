@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/kis9a/qf-mcp/internal/errors"
 )
@@ -23,6 +24,20 @@ func (t *Tools) SetList(params SetListParams) (SetListResult, error) {
 			"items array cannot be empty",
 			nil,
 		)
+	}
+
+	for i, item := range params.Items {
+		// Jumping to "term://cmd" runs cmd in a shell. Plugins give other
+		// schemes a meaning too, and none of them is a file.
+		if strings.Contains(item.File, "://") {
+			return SetListResult{}, errors.Newf(
+				errors.ErrInvalidInput,
+				nil,
+				"item[%d].file must be a file path, not a URL (got %q)",
+				i,
+				item.File,
+			)
+		}
 	}
 
 	hasHookAPI, err := t.nvim.HasFunc("qfhooks#api#set_qf")
@@ -155,13 +170,16 @@ func (t *Tools) setListViaStandardAPI(params SetListParams) (string, error) {
 		setArgs = append([]interface{}{0}, setArgs...)
 	}
 
-	var result interface{}
+	var result int
 	if err := t.nvim.Call(setFuncName, &result, setArgs...); err != nil {
 		return "", errors.Newf(
 			errors.ErrUnknown,
 			err,
 			"failed to set quickfix items",
 		)
+	}
+	if result != 0 {
+		return "", errors.Newf(errors.ErrUnknown, nil, "%s failed (%d)", setFuncName, result)
 	}
 
 	return "", nil

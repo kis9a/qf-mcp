@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -175,6 +176,86 @@ func TestServer(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Error("the server is still running after the client left")
+		}
+	}
+}
+
+// Jumping to a "term://" item would run a shell command, and a command that
+// starts with a capital letter is one the user defined.
+func TestNothingRunsArbitraryCommands(t *testing.T) {
+	c := setupNeovimClient(t)
+	ts := tools.NewTools(c, zerolog.Nop())
+	marker := filepath.Join(t.TempDir(), "ran")
+	for _, loc := range []bool{false, true} {
+		for _, action := range []string{"", "a", " "} {
+			for _, scheme := range []string{"term://", "Term://", "./term://"} {
+				items := []tools.QFItem{{File: "a.txt", Lnum: 1, Text: "x"}, {File: scheme + "touch " + marker, Lnum: 1, Text: "x"}}
+				if _, err := ts.SetList(tools.SetListParams{Items: items, Action: action, UseLocationList: loc}); err == nil {
+					t.Errorf("%s accepted (location list %v, action %q)", scheme, loc, action)
+					ts.VimCmd(tools.VimCmdParams{Cmd: map[bool]string{false: "cc 2", true: "ll 2"}[loc]})
+				}
+			}
+		}
+	}
+	if err := c.Command("command! Quit let g:ran = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.VimCmd(tools.VimCmdParams{Cmd: "Quit"}); err == nil {
+		t.Error("the user command :Quit was accepted")
+	}
+	if got := evalString(t, c, "exists('g:ran')"); got != "0" {
+		t.Error("the user command :Quit ran")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a shell command ran")
+	}
+}
+
+// A request that Neovim never answers must not keep the server alive.
+func TestServer_ExitsWhileNeovimHangs(t *testing.T) {
+	address := startNeovim(t)
+	bin := filepath.Join(t.TempDir(), "qf-mcp")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/qf-mcp").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	c, err := nvim.Connect(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, how := range []string{"input closed", "SIGTERM"} {
+		cmd := exec.Command(bin, "--nvim-address", address)
+		in, _ := cmd.StdinPipe()
+		out, _ := cmd.StdoutPipe()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill() })
+		send := func(line string) { in.Write([]byte(line + "\n")) }
+		send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+		if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+		go c.Command("lua vim.uv = vim.uv or vim.loop; vim.uv.sleep(8000)") // answers nothing meanwhile
+		time.Sleep(300 * time.Millisecond)
+		send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"qf.get_list","arguments":{}}}`)
+		time.Sleep(300 * time.Millisecond)
+		if how == "SIGTERM" {
+			cmd.Process.Signal(syscall.SIGTERM)
+		} else {
+			in.Close()
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", how, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the server is still running", how)
 		}
 	}
 }

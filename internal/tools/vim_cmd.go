@@ -115,11 +115,10 @@ func (t *Tools) VimCmd(params VimCmdParams) error {
 //
 // Security checks performed:
 // 1. Dangerous character detection (prevents command chaining/injection)
-// 2. Exact command matching (case-insensitive)
+// 2. Exact command matching (":Quit" is not ":quit" but a user command)
 // 3. Prefix matching for commands with arguments (e.g., "edit file.txt")
 func isCommandAllowed(cmd string) bool {
 	cmd = strings.TrimSpace(cmd)
-	cmdLower := strings.ToLower(cmd)
 
 	// Dangerous characters that could enable command injection or chaining
 	dangerousChars := []string{
@@ -140,7 +139,7 @@ func isCommandAllowed(cmd string) bool {
 
 	// Check exact matches first
 	for _, allowed := range allowedCommands {
-		if cmdLower == strings.ToLower(allowed) {
+		if cmd == allowed {
 			return true
 		}
 	}
@@ -148,10 +147,9 @@ func isCommandAllowed(cmd string) bool {
 	// Check if command starts with an allowed prefix (for commands with arguments)
 	// e.g., "edit file.txt" should match "edit"
 	for _, allowed := range allowedCommands {
-		allowedLower := strings.ToLower(allowed)
 		// For multi-word allowed commands (like "botright copen")
 		// check if the input starts with the exact allowed command
-		if strings.HasPrefix(cmdLower+" ", allowedLower+" ") || cmdLower == allowedLower {
+		if strings.HasPrefix(cmd+" ", allowed+" ") {
 			return true
 		}
 	}
@@ -159,9 +157,9 @@ func isCommandAllowed(cmd string) bool {
 	// Check for single-word command base (first word)
 	parts := strings.Fields(cmd)
 	if len(parts) > 0 {
-		firstWord := strings.ToLower(parts[0])
+		firstWord := parts[0]
 		for _, allowed := range allowedCommands {
-			allowedParts := strings.Fields(strings.ToLower(allowed))
+			allowedParts := strings.Fields(allowed)
 			if len(allowedParts) == 1 && allowedParts[0] == firstWord {
 				return true
 			}

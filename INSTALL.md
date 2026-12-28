@@ -24,7 +24,7 @@ Before installing, ensure you have:
   # Should show NVIM v0.9.0 or higher
   ```
 
-- **Go 1.21 or later** (for building from source)
+- **Go 1.23 or later** (for building from source)
   ```bash
   go version
   # Should show go1.21 or higher
@@ -429,9 +429,10 @@ Claude should:
 **This is OK:** The server works without the hook system. You'll just miss advanced hook features.
 
 **To enable hooks:**
-1. Install the qf-mcp Vim plugin (instructions available separately)
+1. Install the vim-qfhooks plugin
 2. Restart Neovim
 3. Verify the plugin is loaded
+4. To let the client add hooks itself, start the server with `--allow-hooks`. Hooks can run any Vim command
 
 ### Build Errors
 

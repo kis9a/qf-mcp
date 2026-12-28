@@ -21,8 +21,7 @@ const DefaultTimeout = 30 * time.Second
 type Client struct {
 	nvim      *nvim.Nvim
 	timeout   time.Duration
-	serveErr  chan error // Channel to receive Serve() errors
-	closeOnce sync.Once  // Ensures Close() is called only once
+	closeOnce sync.Once // Ensures Close() is called only once
 }
 
 // Connect creates a new Neovim client connected to the specified address
@@ -62,23 +61,15 @@ func Connect(address string) (*Client, error) {
 		)
 	}
 
-	// Create client with error channel
 	client := &Client{
-		nvim:     nvimClient,
-		timeout:  DefaultTimeout,
-		serveErr: make(chan error, 1),
+		nvim:    nvimClient,
+		timeout: DefaultTimeout,
 	}
 
 	// This is CRITICAL - the go-client library requires this to handle RPC responses
-	// We capture any errors from Serve() for proper error handling
 	go func() {
 		if err := nvimClient.Serve(); err != nil {
 			logz.Logger.Error().Err(err).Msg("RPC handler error")
-			select {
-			case client.serveErr <- err:
-			default:
-				// Channel already has an error, don't block
-			}
 		}
 	}()
 
@@ -104,10 +95,6 @@ func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		if c.nvim != nil {
 			closeErr = c.nvim.Close()
-		}
-		// Close the error channel to prevent goroutine leaks
-		if c.serveErr != nil {
-			close(c.serveErr)
 		}
 	})
 	return closeErr

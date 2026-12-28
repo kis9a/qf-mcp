@@ -3,10 +3,13 @@ package mcp
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"github.com/kis9a/qf-mcp/internal/logz"
 	"github.com/kis9a/qf-mcp/internal/nvim"
 	"github.com/kis9a/qf-mcp/internal/tools"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -76,11 +79,44 @@ func NewServer(nvimAddress string, allowHooks bool) (*Server, error) {
 	}, nil
 }
 
+// leaveTimeout is how long requests may still run after the client has left.
+const leaveTimeout = 2 * time.Second
+
+// watchedTransport closes left when nothing more can be read from the client.
+// The session itself only ends after every request has been answered, and a
+// Neovim that hangs never answers.
+type watchedTransport struct {
+	mcp.Transport
+	left chan struct{}
+}
+
+func (t *watchedTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &watchedConn{Connection: conn, left: t.left}, nil
+}
+
+type watchedConn struct {
+	mcp.Connection
+	once sync.Once
+	left chan struct{}
+}
+
+func (c *watchedConn) Read(ctx context.Context) (jsonrpc.Message, error) {
+	msg, err := c.Connection.Read(ctx)
+	if err != nil {
+		c.once.Do(func() { close(c.left) })
+	}
+	return msg, err
+}
+
 // Run serves on stdio until ctx is done or the client closes the connection.
 func (s *Server) Run(ctx context.Context) error {
 	logz.Logger.Info().Msg("Starting MCP server on stdio transport")
 
-	transport := &mcp.StdioTransport{}
+	transport := &watchedTransport{Transport: &mcp.StdioTransport{}, left: make(chan struct{})}
 
 	logz.Logger.Info().Msg("MCP server transport initialized")
 
@@ -89,16 +125,22 @@ func (s *Server) Run(ctx context.Context) error {
 		logz.Logger.Error().Err(err).Msg("Failed to connect MCP server")
 		return err
 	}
-	defer session.Close()
 
 	logz.Logger.Info().Msg("MCP server running and waiting for messages")
 
-	left := make(chan error, 1)
-	go func() { left <- session.Wait() }()
+	ended := make(chan error, 1)
+	go func() { ended <- session.Wait() }()
 	select {
 	case <-ctx.Done():
-	case err := <-left:
+	case err := <-ended:
 		logz.Logger.Info().Err(err).Msg("MCP client left")
+	case <-transport.left:
+		select {
+		case <-ctx.Done():
+		case <-ended:
+		case <-time.After(leaveTimeout):
+			logz.Logger.Warn().Msg("MCP client left while Neovim did not answer")
+		}
 	}
 	logz.Logger.Info().Msg("MCP server shutting down")
 
